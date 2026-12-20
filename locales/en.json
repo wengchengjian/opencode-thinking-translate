@@ -45,9 +45,14 @@
   "settings.ollama.enabled": "Enable local model",
   "settings.ollama.description": "Translate through a local Ollama model (no network, no rate limit). Recommended: Hy-MT3-1.8B / 7B, translategemma:4b / 12b (see README)",
   "settings.ollama.model": "Model",
-  "settings.ollama.model.description": "Ollama model name, e.g. qwen2.5:7b, translategemma:4b, hf.co/tencent/Hy-MT3-1.8B-GGUF:Q8_0",
+  "settings.ollama.model.description": "Pick a model from the list; a missing one is downloaded and started automatically",
   "settings.ollama.baseURL": "Ollama URL",
   "settings.ollama.baseURL.description": "Defaults to http://127.0.0.1:11434",
   "settings.ollama.autoStart": "Auto start",
-  "settings.ollama.autoStart.description": "Run ollama serve in the background when Ollama is not running"
+  "settings.ollama.autoStart.description": "Run ollama serve in the background when Ollama is not running",
+  "settings.ollama.installed": "installed",
+  "settings.ollama.notInstalled": "not installed, select to download",
+  "settings.ollama.pulling": "Downloading model…",
+  "settings.ollama.pullDone": "Downloaded {{model}}",
+  "settings.ollama.pullError": "Download failed: {{error}}"
 }

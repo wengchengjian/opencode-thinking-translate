@@ -25,7 +25,7 @@ OpenCode Desktop 侧边栏的「思维链翻译」插件：把当前会话里模
   - **Bing 翻译（免费）**、**Google 翻译（免费）** 开关
   - **自动翻译**（默认关）：打开后面板可见时自动翻最新 10 段
   - **代理**（可选）：如 `http://127.0.0.1:7897`，Google 等引擎需要时使用
-  - **本地翻译模型（Ollama）**：启用开关、模型名（默认 `qwen2.5:7b`）、Ollama 地址（默认 `http://127.0.0.1:11434`）、自动启动开关（Ollama 没跑时自动后台执行 `ollama serve`）
+  - **本地翻译模型（Ollama）**：启用开关、**模型下拉框**（列出已安装模型 + 推荐候选；选中未安装的会自动 `ollama pull` 下载并显示进度，完成后自动可用）、Ollama 地址（默认 `http://127.0.0.1:11434`）、自动启动开关（Ollama 没跑时自动后台执行 `ollama serve`，设置里的代理会一并传给 `ollama serve` 用于下载模型）
   - **OpenAI 兼容引擎**：可添加多条（名称、Base URL、API Key、模型、启用开关），比如 `http://localhost:11434/v1` + `qwen2.5:7b`（Ollama）
 
 ## 引擎说明
@@ -56,7 +56,7 @@ OpenCode Desktop 侧边栏的「思维链翻译」插件：把当前会话里模
 | **TranslateGemma 4B / 12B** | 3.3GB / 8.1GB | Google 基于 Gemma 3 的翻译专用模型，55 语种 | `ollama pull translategemma:4b`（或 `:12b`） |
 | **qwen2.5:7b**（本机已装） | 4.7GB | 通用模型，能翻译但不如专用模型 | 已安装 |
 
-设置页填上模型名即可（如 `qwen2.5:7b`、`translategemma:4b`、`hf.co/tencent/Hy-MT3-1.8B-GGUF:Q8_0`）。
+在设置页的模型下拉框里直接选即可：已装的直接可用，未装的选中后自动下载并显示进度（下载完成后会自动刷新列表）。
 `hy-mt*` / `hunyuan-mt*` 和 `translategemma*` 会自动使用官方提示词模板（`src/engines/prompts.js`），其余模型走通用翻译提示词。
 
 

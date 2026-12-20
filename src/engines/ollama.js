@@ -34,12 +34,18 @@ async function ping(base) {
 }
 
 /** 启动 `ollama serve`（后台、detached）。返回是否成功把进程拉起来。 */
-function launch(base) {
+function launch(base, proxy) {
   const env = { ...process.env }
   try {
     const url = new URL(base)
     env.OLLAMA_HOST = `${url.hostname}:${url.port || 11434}`
   } catch {}
+  // 设置里的代理也给 ollama serve（下载模型走代理），本地地址不走代理
+  if (typeof proxy === "string" && proxy.trim()) {
+    env.HTTP_PROXY = proxy.trim()
+    env.HTTPS_PROXY = proxy.trim()
+    env.NO_PROXY = [env.NO_PROXY, "127.0.0.1", "localhost", "::1"].filter(Boolean).join(",")
+  }
 
   const bins = ["ollama"]
   if (process.platform === "win32" && process.env.LOCALAPPDATA) {
@@ -69,12 +75,12 @@ function launch(base) {
   })
 }
 
-async function ensureOllama(base, autoStart) {
+async function ensureOllama(base, autoStart, proxy) {
   if (await ping(base)) return true
   if (!autoStart) return false
   if (!starting) {
     starting = (async () => {
-      const launched = await launch(base)
+      const launched = await launch(base, proxy)
       if (!launched) return false
       const deadline = Date.now() + START_TIMEOUT_MS
       while (Date.now() < deadline) {
@@ -127,5 +133,7 @@ export async function translateOllama(text, { target, signal, config } = {}) {
   if (!out) throw new Error("Ollama 没有返回译文")
   return out
 }
+
+export { normalizeBase, ping, ensureOllama, launch }
 
 export const _ollamaInternal = { normalizeBase, ping, ensureOllama, launch }

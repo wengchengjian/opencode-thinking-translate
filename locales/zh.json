@@ -45,9 +45,14 @@
   "settings.ollama.enabled": "启用本地模型",
   "settings.ollama.description": "通过本机 Ollama 调用翻译模型（不联网、不受限流）。推荐：Hy-MT3-1.8B / 7B、translategemma:4b / 12b，见 README 推荐清单",
   "settings.ollama.model": "模型",
-  "settings.ollama.model.description": "Ollama 里的模型名，例如 qwen2.5:7b、translategemma:4b、hf.co/tencent/Hy-MT3-1.8B-GGUF:Q8_0",
+  "settings.ollama.model.description": "从下拉框里选模型；未安装的选中后会自动下载并启动",
   "settings.ollama.baseURL": "Ollama 地址",
   "settings.ollama.baseURL.description": "默认 http://127.0.0.1:11434",
   "settings.ollama.autoStart": "自动启动",
-  "settings.ollama.autoStart.description": "Ollama 未运行时自动在后台执行 ollama serve 启动它"
+  "settings.ollama.autoStart.description": "Ollama 未运行时自动在后台执行 ollama serve 启动它",
+  "settings.ollama.installed": "已安装",
+  "settings.ollama.notInstalled": "未安装，选中自动下载",
+  "settings.ollama.pulling": "正在下载模型…",
+  "settings.ollama.pullDone": "已下载 {{model}}",
+  "settings.ollama.pullError": "下载失败：{{error}}"
 }

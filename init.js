@@ -979,10 +979,98 @@ module.exports = plugin.defineWindow((ctx) => {
     updatePrefs({ ollama: Object.assign({}, getPrefs().ollama, patch) })
   }
 
+  // Ollama 模型清单（下拉框）+ 后台下载状态
+  const ollamaModels = { list: [], at: 0, pull: null, pullSettledAt: 0 }
+
+  function unwrapRpc(res) {
+    const json = res && res.json
+    return json && typeof json === "object" && json.output && typeof json.output === "object" ? json.output : json
+  }
+
+  function refreshOllamaModels(force) {
+    if (!force && Date.now() - ollamaModels.at < 10_000) return
+    const prefs = getPrefs()
+    if (!prefs.ollama.enabled) return
+    ollamaModels.at = Date.now()
+    task.spawn(async () => {
+      try {
+        const res = await Server.RpcAsync("thinking-translate", "listModels", {
+          baseURL: prefs.ollama.baseURL,
+          autoStart: prefs.ollama.autoStart,
+          proxy: prefs.proxy,
+        })
+        const unwrapped = unwrapRpc(res)
+        if (res && res.ok && unwrapped && Array.isArray(unwrapped.models)) {
+          ollamaModels.list = unwrapped.models
+          requestRedraw()
+        }
+      } catch {}
+    })
+  }
+
+  function pollPull(model) {
+    task.spawn(async () => {
+      try {
+        const res = await Server.RpcAsync("thinking-translate", "pullStatus", { model })
+        const unwrapped = unwrapRpc(res)
+        if (!res || !res.ok || !unwrapped || typeof unwrapped.status !== "string") return
+        ollamaModels.pull = {
+          model,
+          status: unwrapped.status,
+          message: typeof unwrapped.message === "string" ? unwrapped.message : "",
+          progress: typeof unwrapped.progress === "number" ? unwrapped.progress : 0,
+          total: typeof unwrapped.total === "number" ? unwrapped.total : 0,
+        }
+        if (unwrapped.status === "running") {
+          requestRedraw()
+          task.delay(0.8, () => pollPull(model))
+          return
+        }
+        ollamaModels.pullSettledAt = Date.now()
+        requestRedraw()
+        if (unwrapped.status === "done") refreshOllamaModels(true)
+      } catch {}
+    })
+  }
+
+  function startPull(model) {
+    const prefs = getPrefs()
+    ollamaModels.pull = { model, status: "running", message: "", progress: 0, total: 0 }
+    ollamaModels.pullSettledAt = 0
+    requestRedraw()
+    task.spawn(async () => {
+      try {
+        const res = await Server.RpcAsync("thinking-translate", "pullModel", {
+          baseURL: prefs.ollama.baseURL,
+          model,
+          autoStart: prefs.ollama.autoStart,
+          proxy: prefs.proxy,
+        })
+        const unwrapped = unwrapRpc(res)
+        if (!res || !res.ok) {
+          const message =
+            (unwrapped && typeof unwrapped.message === "string" && unwrapped.message) ||
+            (res && typeof res.error === "string" && res.error) ||
+            "pull failed"
+          ollamaModels.pull = { model, status: "error", message, progress: 0, total: 0 }
+          ollamaModels.pullSettledAt = Date.now()
+          requestRedraw()
+          return
+        }
+        pollPull(model)
+      } catch (error) {
+        ollamaModels.pull = { model, status: "error", message: reason(error), progress: 0, total: 0 }
+        ollamaModels.pullSettledAt = Date.now()
+        requestRedraw()
+      }
+    })
+  }
+
   function renderSettings(view) {
     const version = `${changed.Version()}|${prefsStore.Version()}|${I18n.Locale().id}`
     return view.Memo("settings", version, () => {
       const prefs = getPrefs()
+      refreshOllamaModels(false)
 
       const rows = [
         ui.settingsRow(
@@ -1030,6 +1118,13 @@ module.exports = plugin.defineWindow((ctx) => {
         ),
       ]
 
+      const ollamaOptions = ollamaModels.list.map((entry) => ({
+        value: entry.name,
+        label: `${entry.name}（${I18n.T(entry.installed ? "settings.ollama.installed" : "settings.ollama.notInstalled")}${
+          entry.sizeHint ? " " + entry.sizeHint : ""
+        }）`,
+      }))
+
       const ollamaRows = [
         ui.settingsRow(
           {
@@ -1048,10 +1143,17 @@ module.exports = plugin.defineWindow((ctx) => {
             title: I18n.T("settings.ollama.model"),
             description: I18n.T("settings.ollama.model.description"),
           },
-          ui.field({
-            editor: editorFor("ollama:model", prefs.ollama.model, (text) => patchOllama({ model: text })),
-            placeholder: "qwen2.5:7b",
-            size: "small",
+          ui.select({
+            value: prefs.ollama.model,
+            options: ollamaOptions,
+            placeholder: prefs.ollama.model,
+            onChange: view.Handler((event) => {
+              if (typeof event.value !== "string" || !event.value) return
+              const value = event.value
+              patchOllama({ model: value })
+              const entry = ollamaModels.list.find((item) => item.name === value)
+              if (entry && !entry.installed) startPull(value)
+            }),
           }),
         ),
         ui.settingsRow(
@@ -1078,6 +1180,42 @@ module.exports = plugin.defineWindow((ctx) => {
           }),
         ),
       ]
+
+      const pull = ollamaModels.pull
+      if (pull) {
+        if (pull.status === "running") {
+          const percent = pull.total > 0 ? Math.min(100, Math.round((pull.progress / pull.total) * 100)) : 0
+          const size =
+            pull.total > 0 ? `${(pull.progress / 1e6).toFixed(1)} / ${(pull.total / 1e6).toFixed(1)} MB` : pull.message || ""
+          ollamaRows.push(
+            ui.settingsRow(
+              { id: "thinking-translate.ollama.pull", title: I18n.T("settings.ollama.pulling"), description: pull.model },
+              ui.row({ gap: 6, align: "center" }, [
+                ui.loader({ size: 12 }),
+                ui.text(`${percent}% ${size}`.trim(), { size: 12, color: "text-weak" }),
+              ]),
+            ),
+          )
+        } else if (pull.status === "done") {
+          ollamaRows.push(
+            ui.settingsRow({
+              id: "thinking-translate.ollama.pull",
+              title: I18n.T("settings.ollama.pullDone", { model: pull.model }),
+            }),
+          )
+          if (ollamaModels.pullSettledAt && Date.now() - ollamaModels.pullSettledAt > 6000) ollamaModels.pull = null
+        } else if (pull.status === "error") {
+          ollamaRows.push(
+            ui.settingsRow({
+              id: "thinking-translate.ollama.pull",
+              title: I18n.T("settings.ollama.pullError", { error: pull.message || "unknown" }),
+            }),
+          )
+          if (ollamaModels.pullSettledAt && Date.now() - ollamaModels.pullSettledAt > 15000) ollamaModels.pull = null
+        } else if (pull.status === "unknown") {
+          ollamaModels.pull = null
+        }
+      }
 
       const openaiBlocks = prefs.openai.map((entry) => {
         const id = entry.id
