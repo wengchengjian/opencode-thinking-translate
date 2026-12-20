@@ -1,20 +1,6 @@
-// OpenAI 兼容通道：本地模型（Ollama / LM Studio）和云端 API（DeepSeek 等）都走这里。
+// OpenAI 兼容通道：本地模型（LM Studio 等）和云端 API（DeepSeek 等）都走这里。
 
-const LANG_NAMES = {
-  "zh-Hans": "Simplified Chinese",
-  "zh-Hant": "Traditional Chinese",
-  en: "English",
-  ja: "Japanese",
-  ko: "Korean",
-  fr: "French",
-  de: "German",
-  es: "Spanish",
-  ru: "Russian",
-}
-
-function languageName(target) {
-  return LANG_NAMES[target] ?? target
-}
+import { languageName } from "./lang.js"
 
 export async function translateOpenAI(text, { target, signal, proxy, config } = {}) {
   const source = String(text ?? "").trim()

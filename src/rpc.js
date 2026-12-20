@@ -19,6 +19,7 @@ export const ThinkingTranslate = Rpc.define({
                 baseURL: { type: "string" },
                 apiKey: { type: "string" },
                 model: { type: "string" },
+                autoStart: { type: "boolean" },
               },
               required: ["provider"],
               additionalProperties: false,

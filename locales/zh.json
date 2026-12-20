@@ -40,5 +40,14 @@
   "settings.openai.model": "模型，例如 qwen2.5:7b",
   "settings.openai.add": "添加 OpenAI 兼容引擎",
   "settings.openai.remove": "删除",
-  "settings.openai.enabled": "启用"
+  "settings.openai.enabled": "启用",
+  "settings.section.ollama": "本地翻译模型（Ollama）",
+  "settings.ollama.enabled": "启用本地模型",
+  "settings.ollama.description": "通过本机 Ollama 调用翻译模型（不联网、不受限流）。推荐：Hy-MT3-1.8B / 7B、translategemma:4b / 12b，见 README 推荐清单",
+  "settings.ollama.model": "模型",
+  "settings.ollama.model.description": "Ollama 里的模型名，例如 qwen2.5:7b、translategemma:4b、hf.co/tencent/Hy-MT3-1.8B-GGUF:Q8_0",
+  "settings.ollama.baseURL": "Ollama 地址",
+  "settings.ollama.baseURL.description": "默认 http://127.0.0.1:11434",
+  "settings.ollama.autoStart": "自动启动",
+  "settings.ollama.autoStart.description": "Ollama 未运行时自动在后台执行 ollama serve 启动它"
 }

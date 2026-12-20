@@ -13,7 +13,15 @@ const TARGETS = [
   { value: "ru", label: "Русский" },
 ]
 
-const DEFAULT_PREFS = { target: "zh-Hans", bing: true, google: true, openai: [], auto: false, proxy: "" }
+const DEFAULT_PREFS = {
+  target: "zh-Hans",
+  bing: true,
+  google: true,
+  openai: [],
+  ollama: { enabled: true, model: "qwen2.5:7b", baseURL: "http://127.0.0.1:11434", autoStart: true },
+  auto: false,
+  proxy: "",
+}
 
 const PAGE_LIMIT = 20
 const MAX_PAGES = 300
@@ -67,6 +75,17 @@ module.exports = plugin.defineWindow((ctx) => {
       }))
   }
 
+  function cleanOllama(raw) {
+    const source = raw && typeof raw === "object" ? raw : {}
+    return {
+      enabled: source.enabled !== false,
+      model: typeof source.model === "string" && source.model.trim() ? source.model.trim() : DEFAULT_PREFS.ollama.model,
+      baseURL:
+        typeof source.baseURL === "string" && source.baseURL.trim() ? source.baseURL.trim() : DEFAULT_PREFS.ollama.baseURL,
+      autoStart: source.autoStart !== false,
+    }
+  }
+
   function getPrefs() {
     const raw = prefsStore.Get() || {}
     return {
@@ -74,6 +93,7 @@ module.exports = plugin.defineWindow((ctx) => {
       bing: raw.bing !== false,
       google: raw.google !== false,
       openai: cleanOpenAI(raw.openai),
+      ollama: cleanOllama(raw.ollama),
       auto: raw.auto === true,
       proxy: typeof raw.proxy === "string" ? raw.proxy : "",
     }
@@ -90,6 +110,14 @@ module.exports = plugin.defineWindow((ctx) => {
     const engines = []
     if (prefs.bing) engines.push({ provider: "bing" })
     if (prefs.google) engines.push({ provider: "google" })
+    if (prefs.ollama.enabled && prefs.ollama.model) {
+      engines.push({
+        provider: "ollama",
+        baseURL: prefs.ollama.baseURL,
+        model: prefs.ollama.model,
+        autoStart: prefs.ollama.autoStart,
+      })
+    }
     for (const entry of prefs.openai) {
       if (!entry.enabled) continue
       const baseURL = entry.baseURL.trim()
@@ -904,7 +932,9 @@ module.exports = plugin.defineWindow((ctx) => {
         ui.text(I18n.T("panel.empty"), { color: "text-weak", textAlign: "center" }),
       ])
     } else {
-      const rows = segments.map((segment, index) => renderBlock(view, sessionId, segment, index, target))
+      // 降序：最新的思维链排在最上面
+      const ordered = segments.slice().reverse()
+      const rows = ordered.map((segment, index) => renderBlock(view, sessionId, segment, index, target))
       body = ui.col({ key: `htt-list:${sessionId}`, w: "full", grow: 1, minH: 0, scrollY: true, px: 12, py: 10, gap: 14 }, rows)
     }
 
@@ -943,6 +973,10 @@ module.exports = plugin.defineWindow((ctx) => {
   function removeOpenAI(id) {
     const prefs = getPrefs()
     updatePrefs({ openai: prefs.openai.filter((entry) => entry.id !== id) })
+  }
+
+  function patchOllama(patch) {
+    updatePrefs({ ollama: Object.assign({}, getPrefs().ollama, patch) })
   }
 
   function renderSettings(view) {
@@ -996,6 +1030,55 @@ module.exports = plugin.defineWindow((ctx) => {
         ),
       ]
 
+      const ollamaRows = [
+        ui.settingsRow(
+          {
+            id: "thinking-translate.ollama.enabled",
+            title: I18n.T("settings.ollama.enabled"),
+            description: I18n.T("settings.ollama.description"),
+          },
+          ui.switch({
+            checked: prefs.ollama.enabled,
+            onChange: view.Handler((event) => patchOllama({ enabled: !!event.checked })),
+          }),
+        ),
+        ui.settingsRow(
+          {
+            id: "thinking-translate.ollama.model",
+            title: I18n.T("settings.ollama.model"),
+            description: I18n.T("settings.ollama.model.description"),
+          },
+          ui.field({
+            editor: editorFor("ollama:model", prefs.ollama.model, (text) => patchOllama({ model: text })),
+            placeholder: "qwen2.5:7b",
+            size: "small",
+          }),
+        ),
+        ui.settingsRow(
+          {
+            id: "thinking-translate.ollama.baseURL",
+            title: I18n.T("settings.ollama.baseURL"),
+            description: I18n.T("settings.ollama.baseURL.description"),
+          },
+          ui.field({
+            editor: editorFor("ollama:baseURL", prefs.ollama.baseURL, (text) => patchOllama({ baseURL: text })),
+            placeholder: "http://127.0.0.1:11434",
+            size: "small",
+          }),
+        ),
+        ui.settingsRow(
+          {
+            id: "thinking-translate.ollama.autoStart",
+            title: I18n.T("settings.ollama.autoStart"),
+            description: I18n.T("settings.ollama.autoStart.description"),
+          },
+          ui.switch({
+            checked: prefs.ollama.autoStart,
+            onChange: view.Handler((event) => patchOllama({ autoStart: !!event.checked })),
+          }),
+        ),
+      ]
+
       const openaiBlocks = prefs.openai.map((entry) => {
         const id = entry.id
         const nameEditor = editorFor(`o:${id}:name`, entry.name, (text) => patchOpenAI(id, { name: text }))
@@ -1043,6 +1126,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
       return ui.col({ w: "full", gap: 16, pb: 24 }, [
         ui.settingsList({ title: I18n.T("settings.section") }, rows),
+        ui.settingsList({ title: I18n.T("settings.section.ollama") }, ollamaRows),
         ui.settingsList({ title: I18n.T("settings.section.openai") }, [
           ui.settingsRow({
             id: "thinking-translate.openai",
@@ -1104,6 +1188,26 @@ module.exports = plugin.defineWindow((ctx) => {
       { id: "thinking-translate.google", title: I18n.T("settings.google"), description: I18n.T("settings.google.description") },
       { id: "thinking-translate.auto", title: I18n.T("settings.auto"), description: I18n.T("settings.auto.description") },
       { id: "thinking-translate.proxy", title: I18n.T("settings.proxy"), description: I18n.T("settings.proxy.description") },
+      {
+        id: "thinking-translate.ollama.enabled",
+        title: I18n.T("settings.ollama.enabled"),
+        description: I18n.T("settings.ollama.description"),
+      },
+      {
+        id: "thinking-translate.ollama.model",
+        title: I18n.T("settings.ollama.model"),
+        description: I18n.T("settings.ollama.model.description"),
+      },
+      {
+        id: "thinking-translate.ollama.baseURL",
+        title: I18n.T("settings.ollama.baseURL"),
+        description: I18n.T("settings.ollama.baseURL.description"),
+      },
+      {
+        id: "thinking-translate.ollama.autoStart",
+        title: I18n.T("settings.ollama.autoStart"),
+        description: I18n.T("settings.ollama.autoStart.description"),
+      },
       { id: "thinking-translate.openai", title: I18n.T("settings.section.openai"), description: I18n.T("settings.openai.description") },
     ],
     render: renderSettings,

@@ -2,12 +2,45 @@ import { sliceText } from "./slice.js"
 import { translateBing } from "./engines/bing.js"
 import { translateGoogle } from "./engines/google.js"
 import { translateOpenAI } from "./engines/openai.js"
+import { translateOllama } from "./engines/ollama.js"
 
 const CACHE_MAX = 400
 const CACHE_TTL = 30 * 60_000
-const TIMEOUT_MS = 25_000
+const TIMEOUTS = { bing: 12_000, google: 8_000, openai: 60_000, ollama: 180_000 }
+// 每个引擎同时处理的分片数：本地模型串行，网页/云端接口可并发多片
+const WORKERS_PER_ENGINE = { bing: 2, google: 2, openai: 2, ollama: 1 }
+// 失败的引擎进入冷却，冷却时间按连续失败次数指数增长（上限 10 分钟）
+const DOWN_BASE_MS = 60_000
+const DOWN_MAX_MS = 10 * 60_000
 
 const cache = new Map()
+const downUntil = new Map()
+const failCount = new Map()
+
+function engineKey(engine) {
+  if (engine.provider === "openai" || engine.provider === "ollama") {
+    return `${engine.provider}|${engine.baseURL}|${engine.model}`
+  }
+  return engine.provider
+}
+
+function healthy(engine) {
+  const until = downUntil.get(engineKey(engine))
+  return until === undefined || until <= Date.now()
+}
+
+function markDown(engine) {
+  const key = engineKey(engine)
+  const count = (failCount.get(key) ?? 0) + 1
+  failCount.set(key, count)
+  downUntil.set(key, Date.now() + Math.min(DOWN_MAX_MS, DOWN_BASE_MS * 2 ** (count - 1)))
+}
+
+function markUp(engine) {
+  const key = engineKey(engine)
+  failCount.delete(key)
+  downUntil.delete(key)
+}
 
 function cacheGet(key) {
   const hit = cache.get(key)
@@ -50,7 +83,7 @@ function normalizeEngines(engines) {
   for (const engine of engines) {
     if (!engine || typeof engine !== "object") continue
     const provider = engine.provider
-    if (provider !== "bing" && provider !== "google" && provider !== "openai") continue
+    if (provider !== "bing" && provider !== "google" && provider !== "openai" && provider !== "ollama") continue
     if (provider === "openai") {
       const baseURL = typeof engine.baseURL === "string" ? engine.baseURL.trim() : ""
       const model = typeof engine.model === "string" ? engine.model.trim() : ""
@@ -61,6 +94,11 @@ function normalizeEngines(engines) {
         model,
         apiKey: typeof engine.apiKey === "string" ? engine.apiKey : "",
       })
+    } else if (provider === "ollama") {
+      const baseURL = typeof engine.baseURL === "string" ? engine.baseURL.trim() : ""
+      const model = typeof engine.model === "string" ? engine.model.trim() : ""
+      if (!model) continue
+      out.push({ provider, baseURL, model, autoStart: engine.autoStart !== false })
     } else {
       out.push({ provider })
     }
@@ -71,12 +109,15 @@ function normalizeEngines(engines) {
 function translateWith(engine, text, target, proxy, signal) {
   if (engine.provider === "bing") return translateBing(text, { target, signal, proxy })
   if (engine.provider === "google") return translateGoogle(text, { target, signal, proxy })
+  // 本地 Ollama 不走代理
+  if (engine.provider === "ollama") return translateOllama(text, { target, signal, config: engine })
   return translateOpenAI(text, { target, signal, proxy, config: engine })
 }
 
 /**
  * 切片并行翻译：把文本按段落/句子切片，各片分给启用的引擎同时翻，最后按顺序拼回。
- * 每个引擎同时只处理一片；某片在某引擎失败时换下一个引擎重试，全部失败才报错。
+ * 每个引擎有固定数量的 worker 从共享队列抢分片；某片在某引擎失败时换下一个引擎重试，
+ * 失败的引擎会进入冷却（指数退避），避免每次都卡在连不上的引擎上。
  */
 export async function translateText(input, signal) {
   const source = typeof input?.text === "string" ? input.text.trim() : ""
@@ -109,35 +150,59 @@ export async function translateText(input, signal) {
     jobs.push({ index, text: piece.text, key })
   })
 
-  const errors = []
+  if (!jobs.length) {
+    const output = results.join("\n").trim()
+    cacheSet(wholeKey, output)
+    return { text: output }
+  }
 
-  const workers = engines.map(async (engine, engineIndex) => {
-    for (let i = engineIndex; i < jobs.length; i += engines.length) {
-      const job = jobs[i]
-      let lastError = null
-      for (let attempt = 0; attempt < engines.length; attempt++) {
-        const candidate = engines[(engineIndex + attempt) % engines.length]
-        const { signal: timed, clear } = timeoutSignal(signal, TIMEOUT_MS)
-        try {
-          const translated = await translateWith(candidate, job.text, target, proxy, timed)
-          if (typeof translated === "string" && translated.trim()) {
-            results[job.index] = translated.trim()
-            cacheSet(job.key, translated.trim())
-            lastError = null
-            break
-          }
-          lastError = new Error("翻译引擎返回了空结果")
-        } catch (error) {
-          lastError = error
-        } finally {
-          clear()
-        }
-      }
-      if (lastError) errors.push(lastError)
-    }
+  const healthyEngines = engines.filter(healthy)
+  const pool = healthyEngines.length ? healthyEngines : engines
+
+  const workers = []
+  pool.forEach((engine, index) => {
+    const count = WORKERS_PER_ENGINE[engine.provider] ?? 1
+    for (let k = 0; k < count; k++) workers.push({ engine, index })
   })
 
-  await Promise.all(workers)
+  let cursor = 0
+  const errors = []
+
+  async function processJob(job, startIndex) {
+    let lastError = null
+    for (let offset = 0; offset < pool.length; offset++) {
+      const engine = pool[(startIndex + offset) % pool.length]
+      // 已经被判定为不健康的引擎（本次运行中刚失败过）直接跳过
+      if (offset > 0 && !healthy(engine)) continue
+      const { signal: timed, clear } = timeoutSignal(signal, TIMEOUTS[engine.provider] ?? 15_000)
+      try {
+        const translated = await translateWith(engine, job.text, target, proxy, timed)
+        if (typeof translated === "string" && translated.trim()) {
+          results[job.index] = translated.trim()
+          cacheSet(job.key, translated.trim())
+          markUp(engine)
+          return
+        }
+        lastError = new Error("翻译引擎返回了空结果")
+      } catch (error) {
+        lastError = error
+      } finally {
+        clear()
+      }
+      markDown(engine)
+    }
+    errors.push(lastError ?? new Error("没有可用的翻译引擎"))
+  }
+
+  await Promise.all(
+    workers.map(async ({ index }) => {
+      while (true) {
+        const jobIndex = cursor++
+        if (jobIndex >= jobs.length) return
+        await processJob(jobs[jobIndex], index)
+      }
+    }),
+  )
 
   if (errors.length) {
     const message = errors[0] instanceof Error ? errors[0].message : String(errors[0])
@@ -149,4 +214,4 @@ export async function translateText(input, signal) {
   return { text: output }
 }
 
-export const _internal = { cache, timeoutSignal, normalizeEngines }
+export const _internal = { cache, downUntil, failureCounts: failCount, timeoutSignal, normalizeEngines, healthy, markDown, markUp }

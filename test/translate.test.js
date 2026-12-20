@@ -36,14 +36,14 @@ test("translateText splits, dispatches chunks in parallel, and stitches results 
       engines: [{ provider: "google" }, { provider: "openai", baseURL: "http://local/v1", model: "m" }],
     })
     assert.equal(calls.length, 3)
-    // round-robin: google 取 index 0/2，openai 取 index 1
+    // 共享队列：google 有 2 个 worker 抢到前两片，openai 的 worker 抢到第三片
     assert.equal(calls.filter((c) => c.engine === "google").length, 2)
     assert.equal(calls.filter((c) => c.engine === "openai").length, 1)
     const lines = result.text.split("\n")
     assert.equal(lines.length, 3)
     assert.ok(lines[0].startsWith("G:"))
-    assert.ok(lines[1].startsWith("O:"))
-    assert.ok(lines[2].startsWith("G:"))
+    assert.ok(lines[1].startsWith("G:"))
+    assert.ok(lines[2].startsWith("O:"))
     // 命中缓存：第二次不再发请求
     const before = calls.length
     const again = await translateText({
