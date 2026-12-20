@@ -52,7 +52,7 @@ test("pullOllamaModel tracks streamed progress and finishes as done", async () =
       return new Response(
         streamOf([
           '{"status":"pulling manifest"}',
-          '{"status":"downloading","digest":"sha256:x","total":2000,"completed":1000}',
+          '{"status":"pulling 797b70c4edf8","digest":"sha256:x","total":2000,"completed":1000}',
           '{"status":"downloading","digest":"sha256:x","total":2000,"completed":2000}',
           '{"status":"success"}',
         ]),
