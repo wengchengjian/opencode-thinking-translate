@@ -36,7 +36,7 @@ function loadPlugin() {
   return { loaded: module.exports, nodes }
 }
 
-function makeContext() {
+function makeContext(options = {}) {
   const listeners = {}
   const contributed = { panel: null, command: null, settings: null }
   const signals = []
@@ -64,7 +64,7 @@ function makeContext() {
       }),
       RpcAsync: async () => ({ ok: true, json: { output: { text: "你好" } } }),
       RequestAsync: async () => ({ ok: true, json: { data: {} } }),
-      Resource: () => ({ status: "loading" }),
+      Resource: () => (options.resource ? options.resource() : { status: "loading" }),
       Invalidate: () => {},
       EncodeUri: (value) => encodeURIComponent(value),
     },
@@ -177,6 +177,45 @@ test("panel render and settings render survive initial states", () => {
   assert.ok(panel && panel.kind === "col")
   const settings = contributed.settings.render(view, {})
   assert.ok(settings && settings.kind === "col")
+})
+
+test("panel renders segments through ui.virtualList", () => {
+  installTask()
+  const { loaded, nodes } = loadPlugin()
+  const { ctx, contributed } = makeContext({
+    resource: () => ({
+      status: "success",
+      items: [
+        {
+          text: JSON.stringify({
+            type: "assistant",
+            id: "m1",
+            content: [{ type: "reasoning", text: "thinking one" }],
+          }),
+        },
+      ],
+      json: { cursor: { next: null } },
+    }),
+  })
+  loaded.__setup(ctx)
+  const view = makeView()
+  const panel = contributed.panel.render(view, {
+    sessionId: "s1",
+    directory: "C:/x",
+    active: true,
+    placement: "side",
+    width: 440,
+    height: 600,
+  })
+  assert.ok(panel && panel.kind === "col")
+  const list = nodes.find((node) => node.kind === "virtualList")
+  assert.ok(list, "expected ui.virtualList to be used")
+  const props = list.args[0]
+  assert.equal(props.count, 1)
+  assert.equal(props.scrollY, false)
+  assert.equal(typeof props.renderRow, "function")
+  const row = props.renderRow(0)
+  assert.ok(row && row.kind === "col")
 })
 
 test("all literal I18n keys exist in zh and en locale files", () => {

@@ -138,6 +138,15 @@ module.exports = plugin.defineWindow((ctx) => {
     return `${target}\u0000${source}`
   }
 
+  // 大段文本的 key 缓存在 segment 上，避免每次重绘为每条思维链重新拼一个超大字符串
+  function segmentContentKey(segment, target) {
+    if (segment.keyTarget !== target || typeof segment.key !== "string") {
+      segment.key = contentKey(segment.trimmed, target)
+      segment.keyTarget = target
+    }
+    return segment.key
+  }
+
   function responseError(res) {
     const json = res && res.json
     if (json && typeof json === "object") {
@@ -154,7 +163,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
   function enqueueTranslation(segment, retry) {
     const prefs = getPrefs()
-    const key = contentKey(segment.trimmed, prefs.target)
+    const key = segmentContentKey(segment, prefs.target)
     const existing = translations.get(key)
     if (existing && (existing.status === "done" || existing.status === "translating")) return
     if (existing && existing.status === "error" && !retry) return
@@ -790,7 +799,7 @@ module.exports = plugin.defineWindow((ctx) => {
   function renderBlock(view, sessionId, segment, index, target) {
     const id = segmentKey(sessionId, segment)
     const isExpanded = expanded.has(id)
-    const key = contentKey(segment.trimmed, target)
+    const key = segmentContentKey(segment, target)
     const entry = translations.get(key)
     const status = entry ? entry.status : undefined
     const firstLine = segment.trimmed.split("\n")[0].slice(0, 60)
@@ -875,7 +884,7 @@ module.exports = plugin.defineWindow((ctx) => {
     // 展开但还没译文的段自动排队（含切换目标语言后）
     for (const segment of segments) {
       if (!expanded.has(segmentKey(sessionId, segment))) continue
-      const entry = translations.get(contentKey(segment.trimmed, target))
+      const entry = translations.get(segmentContentKey(segment, target))
       if (!entry) enqueueTranslation(segment, false)
     }
     // 自动翻译（默认关）：面板可见时翻最新几段
@@ -885,7 +894,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     let done = 0
     for (const segment of segments) {
-      const entry = translations.get(contentKey(segment.trimmed, target))
+      const entry = translations.get(segmentContentKey(segment, target))
       if (entry && entry.status === "done") done++
     }
     const ids = segments.map((segment) => segmentKey(sessionId, segment))
@@ -934,8 +943,24 @@ module.exports = plugin.defineWindow((ctx) => {
     } else {
       // 降序：最新的思维链排在最上面
       const ordered = segments.slice().reverse()
-      const rows = ordered.map((segment, index) => renderBlock(view, sessionId, segment, index, target))
-      body = ui.col({ key: `htt-list:${sessionId}`, w: "full", grow: 1, minH: 0, scrollY: true, px: 12, py: 10, gap: 14 }, rows)
+      const listVersion = `${contentVersion}|${state.revision}|${target}|${I18n.Locale().id}`
+      // 虚拟滚动：只构建可见行，几千条思维链也不会卡
+      body = ui.col({ key: `htt-list:${sessionId}`, w: "full", grow: 1, minH: 0, scrollY: true, px: 12, py: 10 }, [
+        ui.virtualList({
+          key: `htt-rows:${sessionId}`,
+          w: "full",
+          scrollY: false,
+          count: ordered.length,
+          estimatedRowHeight: 48,
+          gap: 14,
+          version: listVersion,
+          rowKey: (index) => ordered[index].id,
+          renderRow: (index) => {
+            const segment = ordered[index]
+            return segment ? renderBlock(view, sessionId, segment, index, target) : ui.box({})
+          },
+        }),
+      ])
     }
 
     return ui.col({ key: `htt-panel:${sessionId}`, w: "full", h: "full", minH: 0 }, [header, body])
