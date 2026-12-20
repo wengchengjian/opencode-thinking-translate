@@ -1,0 +1,12 @@
+id = "thinking-translate"
+name = "思维链翻译"
+version = "0.1.0"
+contract = "1.22"
+entry = "init.js"
+description = "在侧边栏按需翻译会话里的思维链（thinking），支持 Bing、Google 和 OpenAI 兼容引擎并行分片翻译。"
+capabilities = ["server-rpc"]
+license = "MIT"
+
+[[stores]]
+name = "prefs"
+scope = "global"

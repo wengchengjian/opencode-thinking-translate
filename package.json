@@ -1,0 +1,14 @@
+{
+  "name": "opencode-thinking-translate",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "OpenCode Desktop side panel that translates thinking (reasoning) blocks on demand with Bing, Google, or OpenAI-compatible engines in parallel.",
+  "license": "MIT",
+  "scripts": {
+    "check": "node --check index.js && node --check rpc.js && node --check src/index.js && node --check src/rpc.js && node --check src/translate.js && node --check src/slice.js && node --check init.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.6.6"
+  }
+}

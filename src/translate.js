@@ -1,0 +1,152 @@
+import { sliceText } from "./slice.js"
+import { translateBing } from "./engines/bing.js"
+import { translateGoogle } from "./engines/google.js"
+import { translateOpenAI } from "./engines/openai.js"
+
+const CACHE_MAX = 400
+const CACHE_TTL = 30 * 60_000
+const TIMEOUT_MS = 25_000
+
+const cache = new Map()
+
+function cacheGet(key) {
+  const hit = cache.get(key)
+  if (!hit) return undefined
+  if (Date.now() - hit.at > CACHE_TTL) {
+    cache.delete(key)
+    return undefined
+  }
+  cache.delete(key)
+  cache.set(key, hit)
+  return hit.text
+}
+
+function cacheSet(key, text) {
+  cache.delete(key)
+  cache.set(key, { text, at: Date.now() })
+  while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value)
+}
+
+function timeoutSignal(parent, ms) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(new Error("翻译超时")), ms)
+  const onAbort = () => controller.abort(parent.reason)
+  if (parent) {
+    if (parent.aborted) controller.abort(parent.reason)
+    else parent.addEventListener("abort", onAbort, { once: true })
+  }
+  return {
+    signal: controller.signal,
+    clear: () => {
+      clearTimeout(timer)
+      parent?.removeEventListener("abort", onAbort)
+    },
+  }
+}
+
+function normalizeEngines(engines) {
+  if (!Array.isArray(engines)) return []
+  const out = []
+  for (const engine of engines) {
+    if (!engine || typeof engine !== "object") continue
+    const provider = engine.provider
+    if (provider !== "bing" && provider !== "google" && provider !== "openai") continue
+    if (provider === "openai") {
+      const baseURL = typeof engine.baseURL === "string" ? engine.baseURL.trim() : ""
+      const model = typeof engine.model === "string" ? engine.model.trim() : ""
+      if (!baseURL || !model) continue
+      out.push({
+        provider,
+        baseURL,
+        model,
+        apiKey: typeof engine.apiKey === "string" ? engine.apiKey : "",
+      })
+    } else {
+      out.push({ provider })
+    }
+  }
+  return out
+}
+
+function translateWith(engine, text, target, proxy, signal) {
+  if (engine.provider === "bing") return translateBing(text, { target, signal, proxy })
+  if (engine.provider === "google") return translateGoogle(text, { target, signal, proxy })
+  return translateOpenAI(text, { target, signal, proxy, config: engine })
+}
+
+/**
+ * 切片并行翻译：把文本按段落/句子切片，各片分给启用的引擎同时翻，最后按顺序拼回。
+ * 每个引擎同时只处理一片；某片在某引擎失败时换下一个引擎重试，全部失败才报错。
+ */
+export async function translateText(input, signal) {
+  const source = typeof input?.text === "string" ? input.text.trim() : ""
+  if (!source) return { text: "" }
+  const target = typeof input?.target === "string" && input.target ? input.target : "zh-Hans"
+  const proxy = typeof input?.proxy === "string" ? input.proxy.trim() : ""
+
+  const wholeKey = `${target}\u0000${source}`
+  const cached = cacheGet(wholeKey)
+  if (cached !== undefined) return { text: cached }
+
+  const engines = normalizeEngines(input?.engines)
+  if (!engines.length) throw new Error("没有可用的翻译引擎，请先在设置里启用至少一个")
+
+  const pieces = sliceText(source)
+  const results = new Array(pieces.length).fill("")
+  const jobs = []
+
+  pieces.forEach((piece, index) => {
+    if (!piece.translate) {
+      results[index] = piece.text
+      return
+    }
+    const key = `${target}\u0000${piece.text}`
+    const hit = cacheGet(key)
+    if (hit !== undefined) {
+      results[index] = hit
+      return
+    }
+    jobs.push({ index, text: piece.text, key })
+  })
+
+  const errors = []
+
+  const workers = engines.map(async (engine, engineIndex) => {
+    for (let i = engineIndex; i < jobs.length; i += engines.length) {
+      const job = jobs[i]
+      let lastError = null
+      for (let attempt = 0; attempt < engines.length; attempt++) {
+        const candidate = engines[(engineIndex + attempt) % engines.length]
+        const { signal: timed, clear } = timeoutSignal(signal, TIMEOUT_MS)
+        try {
+          const translated = await translateWith(candidate, job.text, target, proxy, timed)
+          if (typeof translated === "string" && translated.trim()) {
+            results[job.index] = translated.trim()
+            cacheSet(job.key, translated.trim())
+            lastError = null
+            break
+          }
+          lastError = new Error("翻译引擎返回了空结果")
+        } catch (error) {
+          lastError = error
+        } finally {
+          clear()
+        }
+      }
+      if (lastError) errors.push(lastError)
+    }
+  })
+
+  await Promise.all(workers)
+
+  if (errors.length) {
+    const message = errors[0] instanceof Error ? errors[0].message : String(errors[0])
+    throw new Error(`翻译失败：${message}`)
+  }
+
+  const output = results.join("\n").trim()
+  cacheSet(wholeKey, output)
+  return { text: output }
+}
+
+export const _internal = { cache, timeoutSignal, normalizeEngines }
