@@ -10,15 +10,15 @@ const CACHE_MAX = 400
 const CACHE_TTL = 30 * 60_000
 const TIMEOUTS = { bing: 6_000, google: 2_500, openai: 45_000, ollama: 120_000 }
 // 每个引擎同时处理的分片数：快的网页接口并发多片，本地模型串行
-const WORKERS_PER_ENGINE = { bing: 4, google: 4, openai: 2, ollama: 1 }
+const WORKERS_PER_ENGINE = { bing: 12, google: 4, openai: 2, ollama: 1 }
 // 失败的引擎进入冷却，冷却时间按连续失败次数指数增长（上限 10 分钟）
 const DOWN_BASE_MS = 60_000
 const DOWN_MAX_MS = 10 * 60_000
 
 // 引擎速度画像：成功耗时的滑动平均（ms）。决定谁优先接分片、谁只留作失败转移。
 const UNKNOWN_LATENCY = 5_000
-// Google 默认优先级最低：没实测出速度前不参与分片（只作失败转移/备用），测快了才回到队列
-const DEFAULT_LATENCY = { google: 120_000 }
+// 默认可信度：Google 默认最低、本地 Ollama 默认偏慢（有实测速度后才参与分片），都只作失败转移/备用
+const DEFAULT_LATENCY = { google: 120_000, ollama: 8_000 }
 const DOWN_LATENCY = 1e9
 const latency = new Map()
 
@@ -128,8 +128,9 @@ function normalizeEngines(engines) {
   return out
 }
 
-function translateWith(engine, text, target, proxy, signal) {
-  if (engine.provider === "bing") return translateBing(text, { target, signal, proxy })
+function translateWith(engine, text, target, proxy, manualProxy, signal) {
+  // Bing 国内可直连，自动系统代理反而多一跳；只有用户手动填了代理才走代理
+  if (engine.provider === "bing") return translateBing(text, { target, signal, proxy: manualProxy })
   if (engine.provider === "google") return translateGoogle(text, { target, signal, proxy })
   // 本地 Ollama 请求不走代理（proxy 只用于自动启动 ollama serve 时的子进程 env）
   if (engine.provider === "ollama") return translateOllama(text, { target, signal, config: engine, proxy })
@@ -144,16 +145,17 @@ function translateWith(engine, text, target, proxy, signal) {
  * 失败的引擎会进入冷却（指数退避），避免每次都卡在连不上的引擎上。
  */
 export async function translateText(input, signal) {
+  const startedAt = Date.now()
   const source = typeof input?.text === "string" ? input.text.trim() : ""
-  if (!source) return { text: "" }
+  if (!source) return { text: "", elapsedMs: 0 }
   const target = typeof input?.target === "string" && input.target ? input.target : "zh-Hans"
 
   // 原文本来就是目标语言（例如中文思维链翻成中文）时原样返回，不调用任何引擎
-  if (alreadyInTarget(source, target)) return { text: source }
+  if (alreadyInTarget(source, target)) return { text: source, elapsedMs: Date.now() - startedAt }
 
   const wholeKey = `${target}\u0000${source}`
   const cached = cacheGet(wholeKey)
-  if (cached !== undefined) return { text: cached }
+  if (cached !== undefined) return { text: cached, elapsedMs: Date.now() - startedAt }
 
   const engines = normalizeEngines(input?.engines)
   if (!engines.length) throw new Error("没有可用的翻译引擎，请先在设置里启用至少一个")
@@ -179,17 +181,18 @@ export async function translateText(input, signal) {
   if (!jobs.length) {
     const output = results.join("\n").trim()
     cacheSet(wholeKey, output)
-    return { text: output }
+    return { text: output, elapsedMs: Date.now() - startedAt }
   }
 
-  // 未手动填写代理时自动读取系统代理（Windows 注册表 / 环境变量）
-  const proxy = await resolveProxy(input?.proxy)
+  // 手动填写的代理优先；留空时 Google / OpenAI 用系统代理（Windows 注册表 / 环境变量）
+  const manualProxy = typeof input?.proxy === "string" ? input.proxy.trim() : ""
+  const proxy = manualProxy || (await resolveProxy(""))
 
   const healthyEngines = engines.filter(healthy)
   const pool = (healthyEngines.length ? healthyEngines : engines).slice().sort((a, b) => score(a) - score(b))
   // 速度优先：只有耗时接近最快引擎的引擎才参与分片；慢引擎留着做失败转移
   const fastest = score(pool[0])
-  const active = pool.filter((engine) => score(engine) <= Math.max(fastest * 4, 1_500))
+  const active = pool.filter((engine) => score(engine) <= Math.max(fastest * 1.5, 1_500))
 
   const workers = []
   active.forEach((engine, index) => {
@@ -209,7 +212,7 @@ export async function translateText(input, signal) {
       const { signal: timed, clear } = timeoutSignal(signal, TIMEOUTS[engine.provider] ?? 15_000)
       const startedAt = Date.now()
       try {
-        const translated = await translateWith(engine, job.text, target, proxy, timed)
+        const translated = await translateWith(engine, job.text, target, proxy, manualProxy, timed)
         if (typeof translated === "string" && translated.trim()) {
           results[job.index] = translated.trim()
           cacheSet(job.key, translated.trim())
@@ -245,7 +248,7 @@ export async function translateText(input, signal) {
 
   const output = results.join("\n").trim()
   cacheSet(wholeKey, output)
-  return { text: output }
+  return { text: output, elapsedMs: Date.now() - startedAt }
 }
 
 export const _internal = { cache, downUntil, failureCounts: failCount, timeoutSignal, normalizeEngines, healthy, markDown, markUp, latency, score, recordLatency }

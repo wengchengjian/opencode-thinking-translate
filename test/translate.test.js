@@ -150,6 +150,7 @@ test("already-translated Chinese text is returned untouched without calling any 
       engines: [{ provider: "openai", baseURL: "http://local/v1", model: "m" }],
     })
     assert.equal(result.text, text)
+    assert.equal(typeof result.elapsedMs, "number")
     assert.equal(calls.length, 0)
   } finally {
     globalThis.fetch = realFetch
@@ -177,6 +178,7 @@ test("Chinese paragraphs inside English text are kept as-is while English paragr
     assert.match(calls[0], /Let me check/)
     assert.ok(result.text.includes(chinese))
     assert.ok(result.text.startsWith("译:"))
+    assert.ok(result.elapsedMs >= 0)
   } finally {
     globalThis.fetch = realFetch
   }

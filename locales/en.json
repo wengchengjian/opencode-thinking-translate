@@ -17,6 +17,7 @@
   "block.retry": "Retry",
   "block.hint": "Click to expand and translate",
   "block.expanded": "Expanded",
+  "block.timing": "{{seconds}}s · {{rate}} chars/s",
   "command.toggle": "Toggle Thinking Translate",
   "error.noEngine": "No translation engine is enabled. Enable at least one in settings",
   "settings.title": "Thinking Translate",

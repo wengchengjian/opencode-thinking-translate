@@ -25,7 +25,7 @@ const DEFAULT_PREFS = {
 
 const PAGE_LIMIT = 20
 const MAX_PAGES = 300
-const MAX_PARALLEL = 4
+const MAX_PARALLEL = 8
 const AUTO_LIMIT = 10
 
 module.exports = plugin.defineWindow((ctx) => {
@@ -198,7 +198,8 @@ module.exports = plugin.defineWindow((ctx) => {
           const unwrapped =
             json && typeof json === "object" && json.output && typeof json.output === "object" ? json.output : json
           if (res && res.ok && unwrapped && typeof unwrapped.text === "string") {
-            translations.set(job.key, { status: "done", text: unwrapped.text })
+            const elapsedMs = typeof unwrapped.elapsedMs === "number" ? unwrapped.elapsedMs : undefined
+            translations.set(job.key, { status: "done", text: unwrapped.text, elapsedMs })
           } else {
             translations.set(job.key, { status: "error", error: responseError(res) })
           }
@@ -796,6 +797,14 @@ module.exports = plugin.defineWindow((ctx) => {
     for (const segment of segments) enqueueTranslation(segment, true)
   }
 
+  function formatTiming(entry, chars) {
+    if (!entry || typeof entry.elapsedMs !== "number" || !isFinite(entry.elapsedMs) || entry.elapsedMs <= 0) return ""
+    const seconds = entry.elapsedMs / 1000
+    const rate = chars / seconds
+    const rateText = rate >= 1000 ? `${(rate / 1000).toFixed(1)}k` : String(Math.round(rate))
+    return I18n.T("block.timing", { seconds: seconds.toFixed(seconds < 10 ? 2 : 1), rate: rateText })
+  }
+
   function renderBlock(view, sessionId, segment, index, target) {
     const id = segmentKey(sessionId, segment)
     const isExpanded = expanded.has(id)
@@ -829,7 +838,9 @@ module.exports = plugin.defineWindow((ctx) => {
         }),
       )
     } else if (status === "done") {
-      meta.push(ui.text(I18n.T("block.expanded"), { size: 11, color: "text-weak" }))
+      meta.push(
+        ui.text(formatTiming(entry, segment.trimmed.length) || I18n.T("block.expanded"), { size: 11, color: "text-weak" }),
+      )
     } else if (!isExpanded) {
       meta.push(ui.text(I18n.T("block.hint"), { size: 11, color: "text-weak" }))
     }

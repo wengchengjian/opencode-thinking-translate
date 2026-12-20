@@ -17,6 +17,7 @@
   "block.retry": "重试",
   "block.hint": "点击展开翻译",
   "block.expanded": "已展开",
+  "block.timing": "{{seconds}}s · {{rate}} 字/s",
   "command.toggle": "打开/关闭思维链翻译",
   "error.noEngine": "没有启用的翻译引擎，请到设置里启用至少一个",
   "settings.title": "思维链翻译",

@@ -6,7 +6,8 @@
   "license": "MIT",
   "scripts": {
     "check": "node --check index.js && node --check rpc.js && node --check src/index.js && node --check src/rpc.js && node --check src/translate.js && node --check src/slice.js && node --check src/engines/ollama.js && node --check src/engines/prompts.js && node --check init.js",
-    "test": "node --test"
+    "test": "node --test",
+    "bench": "node scripts/bench.mjs"
   },
   "dependencies": {
     "@opencode/plugin": "^2.6.6"

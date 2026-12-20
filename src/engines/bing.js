@@ -6,7 +6,8 @@ const UA =
 const HOSTS = ["cn.bing.com", "www.bing.com"]
 // Bing 网页接口会吞掉 "+"，先换成占位符再还原，避免 1+1、diff 之类被改坏
 const PLUS = "⟦P⟧"
-const MAX_CONCURRENCY = 4
+// 并发上限实测：4→929、8→1764、12→2414、16→2594 字符/秒，12 是甜点
+const MAX_CONCURRENCY = 12
 
 let session = null
 let opening = null

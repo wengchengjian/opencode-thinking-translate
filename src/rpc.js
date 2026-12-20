@@ -45,6 +45,7 @@ export const ThinkingTranslate = Rpc.define({
         type: "object",
         properties: {
           text: { type: "string" },
+          elapsedMs: { type: "number" },
         },
         required: ["text"],
         additionalProperties: false,
