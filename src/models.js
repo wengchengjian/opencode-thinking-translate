@@ -1,6 +1,7 @@
 // Ollama 模型清单与拉取管理：给设置页的下拉框提供候选模型，并支持后台下载。
 
 import { ensureOllama, normalizeBase } from "./engines/ollama.js"
+import { resolveProxy } from "./proxy.js"
 
 // 推荐候选（按榜单整理，name 可直接用于 ollama pull / /api/chat）
 export const CANDIDATE_MODELS = [
@@ -31,7 +32,8 @@ async function installedModels(base, signal) {
 /** 列出模型：候选清单 + 已安装模型（并标注是否已安装）。Ollama 未运行且不允许自动启动时返回 empty。 */
 export async function listOllamaModels(input, signal) {
   const base = normalizeBase(input?.baseURL)
-  const ready = await ensureOllama(base, input?.autoStart !== false, input?.proxy)
+  const proxy = await resolveProxy(input?.proxy)
+  const ready = await ensureOllama(base, input?.autoStart !== false, proxy)
   const installed = new Set()
   if (ready) {
     try {
@@ -51,11 +53,12 @@ export async function listOllamaModels(input, signal) {
 }
 
 /** 后台执行 ollama pull；立即返回，进度通过 pullStatus 查询。 */
-export async function pullOllamaModel(input, signal) {
+export async function pullOllamaModel(input) {
   const base = normalizeBase(input?.baseURL)
   const model = String(input?.model ?? "").trim()
   if (!model) throw new Error("没有指定模型")
-  const ready = await ensureOllama(base, input?.autoStart !== false, input?.proxy)
+  const proxy = await resolveProxy(input?.proxy)
+  const ready = await ensureOllama(base, input?.autoStart !== false, proxy)
   if (!ready) throw new Error(`Ollama 未运行（${base}），自动启动失败`)
   const existing = pulls.get(model)
   if (existing && existing.status === "running") return { started: true }
@@ -63,16 +66,13 @@ export async function pullOllamaModel(input, signal) {
   const entry = { status: "running", message: "starting", progress: 0, total: 0, at: Date.now() }
   pulls.set(model, entry)
 
-  const controller = new AbortController()
-  signal?.addEventListener("abort", () => controller.abort(), { once: true })
-
   void (async () => {
     try {
+      // 后台下载，不绑定 RPC 请求的 signal：RPC 返回后调用方可能立刻 abort，会中断 Ollama 的拉取
       const response = await fetch(`${base}/api/pull`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ model, stream: true }),
-        signal: controller.signal,
       })
       if (!response.ok) {
         entry.status = "error"
@@ -120,10 +120,8 @@ export async function pullOllamaModel(input, signal) {
       }
       entry.at = Date.now()
     } catch (error) {
-      if (!controller.signal.aborted) {
-        entry.status = "error"
-        entry.message = error instanceof Error ? error.message : String(error)
-      }
+      entry.status = "error"
+      entry.message = error instanceof Error ? error.message : String(error)
       entry.at = Date.now()
     }
   })()

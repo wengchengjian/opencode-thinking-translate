@@ -85,6 +85,8 @@ test("a failing engine is cooled down and skipped on the next call", async () =>
   const { translateText, _internal } = await import("../src/translate.js")
   _internal.downUntil.clear()
   _internal.failureCounts.clear()
+  _internal.latency.clear()
+  _internal.latency.set("google", 100)
   const calls = []
   globalThis.fetch = async (url) => {
     if (String(url).includes("googleapis")) {
@@ -106,6 +108,7 @@ test("a failing engine is cooled down and skipped on the next call", async () =>
   } finally {
     _internal.downUntil.clear()
     _internal.failureCounts.clear()
+    _internal.latency.clear()
     globalThis.fetch = realFetch
   }
 })

@@ -3,15 +3,24 @@ import { translateBing } from "./engines/bing.js"
 import { translateGoogle } from "./engines/google.js"
 import { translateOpenAI } from "./engines/openai.js"
 import { translateOllama } from "./engines/ollama.js"
+import { isLocalUrl, resolveProxy } from "./proxy.js"
+import { alreadyInTarget } from "./engines/lang.js"
 
 const CACHE_MAX = 400
 const CACHE_TTL = 30 * 60_000
-const TIMEOUTS = { bing: 12_000, google: 8_000, openai: 60_000, ollama: 180_000 }
-// 每个引擎同时处理的分片数：本地模型串行，网页/云端接口可并发多片
-const WORKERS_PER_ENGINE = { bing: 2, google: 2, openai: 2, ollama: 1 }
+const TIMEOUTS = { bing: 6_000, google: 2_500, openai: 45_000, ollama: 120_000 }
+// 每个引擎同时处理的分片数：快的网页接口并发多片，本地模型串行
+const WORKERS_PER_ENGINE = { bing: 4, google: 4, openai: 2, ollama: 1 }
 // 失败的引擎进入冷却，冷却时间按连续失败次数指数增长（上限 10 分钟）
 const DOWN_BASE_MS = 60_000
 const DOWN_MAX_MS = 10 * 60_000
+
+// 引擎速度画像：成功耗时的滑动平均（ms）。决定谁优先接分片、谁只留作失败转移。
+const UNKNOWN_LATENCY = 5_000
+// Google 默认优先级最低：没实测出速度前不参与分片（只作失败转移/备用），测快了才回到队列
+const DEFAULT_LATENCY = { google: 120_000 }
+const DOWN_LATENCY = 1e9
+const latency = new Map()
 
 const cache = new Map()
 const downUntil = new Map()
@@ -29,11 +38,24 @@ function healthy(engine) {
   return until === undefined || until <= Date.now()
 }
 
+function score(engine) {
+  const measured = latency.get(engineKey(engine))
+  if (measured !== undefined) return measured
+  return DEFAULT_LATENCY[engine.provider] ?? UNKNOWN_LATENCY
+}
+
+function recordLatency(engine, ms) {
+  const key = engineKey(engine)
+  const prev = latency.get(key)
+  latency.set(key, prev === undefined || prev >= DOWN_LATENCY ? ms : prev * 0.7 + ms * 0.3)
+}
+
 function markDown(engine) {
   const key = engineKey(engine)
   const count = (failCount.get(key) ?? 0) + 1
   failCount.set(key, count)
   downUntil.set(key, Date.now() + Math.min(DOWN_MAX_MS, DOWN_BASE_MS * 2 ** (count - 1)))
+  latency.set(key, DOWN_LATENCY)
 }
 
 function markUp(engine) {
@@ -109,9 +131,11 @@ function normalizeEngines(engines) {
 function translateWith(engine, text, target, proxy, signal) {
   if (engine.provider === "bing") return translateBing(text, { target, signal, proxy })
   if (engine.provider === "google") return translateGoogle(text, { target, signal, proxy })
-  // 本地 Ollama 不走代理
-  if (engine.provider === "ollama") return translateOllama(text, { target, signal, config: engine })
-  return translateOpenAI(text, { target, signal, proxy, config: engine })
+  // 本地 Ollama 请求不走代理（proxy 只用于自动启动 ollama serve 时的子进程 env）
+  if (engine.provider === "ollama") return translateOllama(text, { target, signal, config: engine, proxy })
+  // 本机地址（如 LM Studio / vLLM）即使开了系统代理也直连
+  const remoteProxy = isLocalUrl(engine.baseURL) ? "" : proxy
+  return translateOpenAI(text, { target, signal, proxy: remoteProxy, config: engine })
 }
 
 /**
@@ -123,7 +147,9 @@ export async function translateText(input, signal) {
   const source = typeof input?.text === "string" ? input.text.trim() : ""
   if (!source) return { text: "" }
   const target = typeof input?.target === "string" && input.target ? input.target : "zh-Hans"
-  const proxy = typeof input?.proxy === "string" ? input.proxy.trim() : ""
+
+  // 原文本来就是目标语言（例如中文思维链翻成中文）时原样返回，不调用任何引擎
+  if (alreadyInTarget(source, target)) return { text: source }
 
   const wholeKey = `${target}\u0000${source}`
   const cached = cacheGet(wholeKey)
@@ -137,7 +163,7 @@ export async function translateText(input, signal) {
   const jobs = []
 
   pieces.forEach((piece, index) => {
-    if (!piece.translate) {
+    if (!piece.translate || alreadyInTarget(piece.text, target)) {
       results[index] = piece.text
       return
     }
@@ -156,11 +182,17 @@ export async function translateText(input, signal) {
     return { text: output }
   }
 
+  // 未手动填写代理时自动读取系统代理（Windows 注册表 / 环境变量）
+  const proxy = await resolveProxy(input?.proxy)
+
   const healthyEngines = engines.filter(healthy)
-  const pool = healthyEngines.length ? healthyEngines : engines
+  const pool = (healthyEngines.length ? healthyEngines : engines).slice().sort((a, b) => score(a) - score(b))
+  // 速度优先：只有耗时接近最快引擎的引擎才参与分片；慢引擎留着做失败转移
+  const fastest = score(pool[0])
+  const active = pool.filter((engine) => score(engine) <= Math.max(fastest * 4, 1_500))
 
   const workers = []
-  pool.forEach((engine, index) => {
+  active.forEach((engine, index) => {
     const count = WORKERS_PER_ENGINE[engine.provider] ?? 1
     for (let k = 0; k < count; k++) workers.push({ engine, index })
   })
@@ -175,11 +207,13 @@ export async function translateText(input, signal) {
       // 已经被判定为不健康的引擎（本次运行中刚失败过）直接跳过
       if (offset > 0 && !healthy(engine)) continue
       const { signal: timed, clear } = timeoutSignal(signal, TIMEOUTS[engine.provider] ?? 15_000)
+      const startedAt = Date.now()
       try {
         const translated = await translateWith(engine, job.text, target, proxy, timed)
         if (typeof translated === "string" && translated.trim()) {
           results[job.index] = translated.trim()
           cacheSet(job.key, translated.trim())
+          recordLatency(engine, Date.now() - startedAt)
           markUp(engine)
           return
         }
@@ -214,4 +248,4 @@ export async function translateText(input, signal) {
   return { text: output }
 }
 
-export const _internal = { cache, downUntil, failureCounts: failCount, timeoutSignal, normalizeEngines, healthy, markDown, markUp }
+export const _internal = { cache, downUntil, failureCounts: failCount, timeoutSignal, normalizeEngines, healthy, markDown, markUp, latency, score, recordLatency }

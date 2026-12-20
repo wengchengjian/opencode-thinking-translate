@@ -25,7 +25,7 @@ const DEFAULT_PREFS = {
 
 const PAGE_LIMIT = 20
 const MAX_PAGES = 300
-const MAX_PARALLEL = 2
+const MAX_PARALLEL = 4
 const AUTO_LIMIT = 10
 
 module.exports = plugin.defineWindow((ctx) => {

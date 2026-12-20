@@ -95,14 +95,14 @@ async function ensureOllama(base, autoStart, proxy) {
   return starting
 }
 
-export async function translateOllama(text, { target, signal, config } = {}) {
+export async function translateOllama(text, { target, signal, config, proxy } = {}) {
   const source = String(text ?? "").trim()
   if (!source) return ""
   const base = normalizeBase(config?.baseURL)
   const model = String(config?.model ?? "").trim()
   if (!model) throw new Error("Ollama 引擎没有配置模型")
 
-  const ready = await ensureOllama(base, config?.autoStart !== false)
+  const ready = await ensureOllama(base, config?.autoStart !== false, proxy)
   if (!ready) throw new Error(`Ollama 未运行（${base}），自动启动失败`)
 
   const response = await fetch(`${base}/api/chat`, {
@@ -111,6 +111,8 @@ export async function translateOllama(text, { target, signal, config } = {}) {
     body: JSON.stringify({
       model,
       stream: false,
+      // 模型常驻 60 分钟，避免间隔几分钟再来翻译时的冷启动加载（约 8s）
+      keep_alive: "60m",
       options: { temperature: 0 },
       messages: ollamaMessages(model, target, source),
     }),

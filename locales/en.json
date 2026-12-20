@@ -31,7 +31,7 @@
   "settings.auto": "Translate automatically",
   "settings.auto.description": "Translate the newest thinking blocks while the panel is open (off by default: click a block to translate it)",
   "settings.proxy": "Proxy",
-  "settings.proxy.description": "HTTP proxy for engines such as Google, e.g. http://127.0.0.1:7897 (optional)",
+  "settings.proxy.description": "HTTP proxy, e.g. http://127.0.0.1:7897 (leave empty to use the system proxy)",
   "settings.section.openai": "OpenAI-compatible engines",
   "settings.openai.description": "Local models (Ollama / LM Studio) or cloud APIs. Add several: enabled engines translate chunks of the same block in parallel",
   "settings.openai.name": "Name (optional)",

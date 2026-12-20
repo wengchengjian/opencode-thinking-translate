@@ -31,7 +31,7 @@
   "settings.auto": "自动翻译",
   "settings.auto.description": "面板打开时自动翻译最新的几段思维链（默认关闭：点开哪段翻哪段）",
   "settings.proxy": "代理",
-  "settings.proxy.description": "访问 Google 等引擎用的 HTTP 代理，例如 http://127.0.0.1:7897（可选）",
+  "settings.proxy.description": "HTTP 代理，例如 http://127.0.0.1:7897（留空自动使用系统代理）",
   "settings.section.openai": "OpenAI 兼容引擎",
   "settings.openai.description": "本地模型（Ollama / LM Studio）或云端 API。可添加多条，启用的引擎会并行分片翻译同一段思维链",
   "settings.openai.name": "名称（可选）",

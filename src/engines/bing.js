@@ -133,3 +133,10 @@ export async function translateBing(text, { target, signal, proxy } = {}) {
     release()
   }
 }
+
+/** 预热：后台打开 Bing 会话（抓页面 token 约 1s），让第一次翻译不用等。 */
+export async function warmupBing(proxy) {
+  try {
+    await ensure(false, proxy)
+  } catch {}
+}
