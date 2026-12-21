@@ -540,6 +540,33 @@ module.exports = plugin.defineWindow((ctx) => {
     return `${messageID}:${ordinal}`
   }
 
+  // 流式推理增量：直接更新缓存里的段，避免每个 delta 重建整个思维链列表。
+  // 不重置 segment.key：流式期间展开的段不会被每帧重翻，结束后 refresh 会翻译最终全文。
+  function touchLiveSegment(state, live) {
+    const segments = state.segmentsCache
+    if (!segments) return
+    const text = live.text
+    const trimmed = text.trim()
+    if (!trimmed) return
+    const id = `live:${liveKey(live.messageID, live.ordinal)}`
+    let segment = segments.find((item) => item.id === id)
+    if (!segment) {
+      const prefix = `${live.messageID}:`
+      segment = segments.find((item) => {
+        if (!item.id.startsWith(prefix)) return false
+        const current = item.text.trim()
+        return current && (current.startsWith(trimmed) || trimmed.startsWith(current))
+      })
+    }
+    if (segment) {
+      if (text.length <= segment.text.length) return
+      segment.text = text
+      segment.trimmed = trimmed
+      return
+    }
+    segments.push({ id, text, trimmed, created: live.created })
+  }
+
   function buildSegments(sessionId) {
     const state = states.get(sessionId)
     if (!state) return []
@@ -599,6 +626,10 @@ module.exports = plugin.defineWindow((ctx) => {
           best.text = liveText
           best.trimmed = liveTrim
         }
+        // 流式段合并进正式消息段后，保留它的展开状态（结束后自动翻译最终全文）
+        if (expanded.has(segmentKey(sessionId, { id: `live:${liveKey(live.messageID, live.ordinal)}` }))) {
+          expanded.add(segmentKey(sessionId, best))
+        }
         continue
       }
       extras.push({
@@ -648,6 +679,7 @@ module.exports = plugin.defineWindow((ctx) => {
       }
       if (typeof data.delta === "string" && data.delta) {
         live.text += data.delta
+        touchLiveSegment(state, live)
         requestRedraw()
       }
       return
@@ -660,6 +692,7 @@ module.exports = plugin.defineWindow((ctx) => {
       }
       if (typeof data.text === "string") live.text = data.text
       live.ended = true
+      touchLiveSegment(state, live)
       requestRedraw()
       const session = Sessions.Get(sessionId)
       if (session && session.busy) state.refreshWhenIdle = true
